@@ -1,0 +1,243 @@
+\documentclass[12pt, a4paper]{article}
+
+% --- PAKIETY ---
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[polish]{babel}
+\usepackage{graphicx}
+\usepackage{geometry} 
+\usepackage{listings}  
+\usepackage{xcolor}  
+\usepackage{float}    
+\usepackage{hyperref}  
+\usepackage{caption}    
+\usepackage{subcaption} 
+\usepackage{amsmath}     
+\usepackage{booktabs}     
+\usepackage{fancyhdr}      
+\usepackage{setspace}       
+
+% --- KONFIGURACJA STRONY ---
+\geometry{
+ a4paper,
+ total={170mm,257mm},
+ left=25mm,
+ top=25mm,
+ right=25mm,
+ bottom=25mm,
+}
+\onehalfspacing 
+
+% Nagłówki i stopki
+\pagestyle{fancy}
+\fancyhf{}
+\rhead{\textit{Struktury Baz Danych - Projekt 2}}
+\lhead{B+ Drzewo}
+\cfoot{\thepage}
+
+% --- KONFIGURACJA KODU ---
+\definecolor{codegreen}{rgb}{0,0.6,0}
+\definecolor{codegray}{rgb}{0.5,0.5,0.5}
+\definecolor{codepurple}{rgb}{0.58,0,0.82}
+\definecolor{backcolour}{rgb}{0.97,0.97,0.97}
+
+\lstdefinestyle{mystyle}{
+    backgroundcolor=\color{backcolour},   
+    commentstyle=\color{codegreen},
+    keywordstyle=\color{magenta},
+    numberstyle=\tiny\color{codegray},
+    stringstyle=\color{codepurple},
+    basicstyle=\ttfamily\footnotesize,
+    breakatwhitespace=false,         
+    breaklines=true,                 
+    captionpos=b,                    
+    keepspaces=true,                 
+    numbers=left,                    
+    numbersep=5pt,                  
+    showspaces=false,                
+    showstringspaces=false,
+    showtabs=false,                  
+    tabsize=2,
+    frame=single
+}
+\lstset{style=mystyle}
+
+% --- DANE DOKUMENTU ---
+\title{
+    \vspace{2cm}
+    \textbf{\huge Struktury Baz Danych}\\[0.5cm]
+    \textbf{\Large Projekt nr 2: Implementacja B+ Drzewa}\\[1cm]
+}
+\author{Kacper Sztuka 197918}
+\date{\today}
+
+\begin{document}
+
+% --- STRONA TYTUŁOWA ---
+\maketitle
+\thispagestyle{empty}
+\newpage
+
+% --- SPIS TREŚCI ---
+\tableofcontents
+\newpage
+
+% =================================================================
+\section{Wstęp i Cel Projektu}
+% =================================================================
+Celem projektu było zaprojektowanie i zaimplementowanie indeksowej organizacji pliku opartej na strukturze \textbf{B+ Drzewa}. W nowoczesnych systemach bazodanowych, działających w środowisku dynamicznym (częste wstawianie i usuwanie rekordów), struktury te zapewniają efektywny dostęp do danych, minimalizując liczbę operacji wejścia/wyjścia (I/O).
+
+Program realizuje pełen zestaw operacji (CRUD):
+\begin{itemize}
+    \item \textbf{Wstawianie (ADD):} Z obsługą podziału węzłów (Split).
+    \item \textbf{Wyszukiwanie (SEARCH):} Z wykorzystaniem indeksu drzewiastego.
+    \item \textbf{Aktualizację (UPDATE):} Modyfikacja wartości w liściu.
+    \item \textbf{Usuwanie (DELETE):} Usunięcie rekordu z liścia z pełną reorganizacją (Merge/Borrow).
+    \item \textbf{Przeglądanie (ALL):} Sekwencyjny odczyt po liściach.
+\end{itemize}
+
+% =================================================================
+\section{Podstawy Teoretyczne (B+ Drzewo)}
+% =================================================================
+Zaimplementowana struktura to B+ Drzewo. Charakteryzuje się ono ścisłą separacją indeksu od danych – rekordy przechowywane są wyłącznie w liściach, a węzły wewnętrzne służą jedynie do nawigacji.
+
+\subsection{Definicja parametrów struktury}
+Drzewo o rzędzie $d \ge 1$ zdefiniowane jest przez następujące warunki teoretyczne:
+\begin{itemize}
+    \item \textbf{Minimalne wypełnienie:} Każda strona (poza korzeniem) musi zawierać co najmniej $d$ kluczy.
+    \item \textbf{Maksymalne wypełnienie:} Każda strona może zawierać maksymalnie $2d$ kluczy.
+    \item \textbf{Rozgałęzienie:} Węzeł wewnętrzny zawierający $m$ kluczy posiada $m+1$ dzieci. Maksymalna liczba dzieci wynosi zatem $2d+1$.
+\end{itemize}
+
+% =================================================================
+\section{Architektura Systemu}
+% =================================================================
+
+\subsection{Organizacja Pliku (Disk Manager)}
+System operuje na pliku binarnym o strukturze blokowej. Rozmiar bloku (strony) jest konfigurowalny. Zgodnie z zasadą działania systemów DBMS, operacje odczytu i zapisu odbywają się całymi stronami, co pozwala symulować rzeczywisty dostęp do dysku.
+
+\subsection{Dynamiczne Obliczanie Rzędu ($d$)}
+W implementacji parametr $d$ (minimalna liczba kluczy) nie jest stałą wartością, lecz wynika z fizycznego rozmiaru strony. Implementacja wylicza go ze wzoru:
+\begin{equation}
+    \text{Pojemność (MaxKeys)} = \left\lfloor \frac{\text{PageSize} - \text{HeaderSize}}{\text{RecordSize}} \right\rfloor
+\end{equation}
+System gwarantuje spełnienie warunku $2d \le \text{MaxKeys}$.
+
+\subsection{Zarządzanie Buforem (Buffer Manager)}
+Krytycznym elementem wydajności jest \textit{Buffer Manager}. Zaimplementowano pulę buforów z polityką wymiany stron. Aby uniknąć zjawiska ,,szatkowania'' (\textit{thrashing}), dobrą praktyką jest, aby pojemność bufora wynosiła co najmniej $h+1$ stron (gdzie $h$ to wysokość drzewa), co pozwala utrzymać w pamięci aktywną ścieżkę od korzenia do liścia.
+
+% =================================================================
+\section{Implementacja Algorytmów}
+% =================================================================
+
+\subsection{Wyszukiwanie i Wstawianie}
+Wyszukiwanie odbywa się poprzez zejście od korzenia do liścia, wybierając odpowiednie poddrzewa na podstawie kluczy separujących. Wstawianie rekordu odbywa się zawsze do liścia. W przypadku przepełnienia strony ($m = 2d$), następuje operacja \textbf{Split} (podział), która promuje środkowy klucz do rodzica i może propagować się w górę drzewa, zwiększając jego wysokość.
+
+\subsection{Usuwanie (Delete) z Reorganizacją}
+Zaimplementowano pełny algorytm usuwania rekordu, obsługujący zjawisko niedomiaru (\textit{Underflow}), które występuje, gdy liczba kluczy w węźle spadnie poniżej $d$. Algorytm działa według schematu:
+\begin{enumerate}
+    \item \textbf{Usunięcie:} Rekord jest usuwany z liścia.
+    \item \textbf{Weryfikacja:} Jeśli licznik elementów $m < d$, podejmowana jest próba naprawy struktury.
+    \item \textbf{Kompensacja (Borrow):} Sprawdzani sąsiadujący bracia (lewy lub prawy). Jeśli któryś posiada nadmiar kluczy ($m > d$), następuje przesunięcie rekordu (pożyczenie) i aktualizacja klucza separującego w rodzicu.
+    \item \textbf{Scalanie (Merge):} Jeśli kompensacja nie jest możliwa (sąsiedzi mają minimalną liczbę kluczy), następuje scalenie węzła z bratem. Operacja ta zwalnia jedną stronę dyskową i usuwa klucz separujący z rodzica.
+    \item \textbf{Propagacja:} Usunięcie klucza z rodzica może wywołać niedomiar na wyższym poziomie. Rekurencja może dotrzeć do korzenia, powodując zmniejszenie wysokości drzewa ($h \rightarrow h-1$).
+\end{enumerate}
+
+\subsection{Aktualizacja (Update)}
+Operacja \texttt{UPDATE} wyszukuje klucz i modyfikuje powiązaną wartość. Każda modyfikacja oznacza stronę w buforze jako ,,brudną'' (\textit{dirty}), co wymusza jej zapisanie na dysk przy zwalnianiu ramki.
+
+% =================================================================
+\section{Metodyka Eksperymentów}
+% =================================================================
+Wydajność systemu została zweryfikowana przy użyciu skryptów automatyzujących w języku Python. Metodyka testów obejmowała:
+\begin{enumerate}
+    \item Generowanie losowych zestawów komend (ADD, DELETE, UPDATE).
+    \item Uruchamianie silnika bazy danych w izolowanym środowisku.
+    \item Parsowanie logów systemowych \texttt{[DISK OPS]} oraz pomiar rozmiaru pliku wynikowego.
+\end{enumerate}
+
+% =================================================================
+\section{Wyniki i Analiza}
+% =================================================================
+
+\subsection{Eksperyment A: Wpływ rozmiaru strony}
+Zbadano całkowitą liczbę operacji I/O przy wstawianiu 1000 rekordów dla różnych rozmiarów strony.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{wykres_A.png}
+    \caption{Zależność liczby operacji I/O od rozmiaru strony dyskowej}
+    \label{fig:page_size}
+\end{figure}
+
+\textbf{Wnioski:} Wyniki (Rys. \ref{fig:page_size}) wykazują charakterystykę hiperboliczną. Większy rozmiar strony oznacza większy rząd $d$, co skutkuje szerszym i niższym drzewem (mniejsze $h$). Drastycznie redukuje to liczbę niezbędnych odczytów i zapisów podczas operacji Split.
+
+\subsection{Eksperyment B i Średnie Koszty Operacji}
+Zbadano koszt wstawiania w funkcji czasu oraz wyliczono średnie koszty operacji dyskowych.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{wykres_B.png}
+    \caption{Koszt operacji INSERT w czasie (Analiza pików)}
+    \label{fig:complexity}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\caption{Średnia liczba operacji dyskowych na jedno wstawienie (PageSize=512)}
+\label{tab:avg_ops}
+\vspace{0.2cm}
+\begin{tabular}{@{}lc@{}}
+\toprule
+\textbf{Typ Operacji} & \textbf{Średnia wartość} \\ \midrule
+Odczyty (Reads) & 0.2325 \\  
+Zapisy (Writes) & 0.2705 \\ 
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Wnioski:}
+Większość operacji ma koszt zerowy (obsługa w RAM). Piki na wykresie (Rys. \ref{fig:complexity}) odpowiadają momentom podziału stron. Średnia (Tab. \ref{tab:avg_ops}) jest ułamkowa, co potwierdza skuteczność buforowania.
+
+\paragraph{Analiza współczynnika wypełnienia ($\alpha$):}
+Zgodnie z teorią, oczekiwany współczynnik wypełnienia stron ($\alpha$) dla B-drzew przy losowych operacjach wynosi około $69\%$ ($\ln 2$). Zaimplementowany mechanizm \textit{Split} (dzielenie po połowie) oraz \textit{Merge} (łączenie przy niedomiarze) gwarantuje, że w stanie ustalonym zajętość pamięci dyskowej jest optymalna, a strony nie są "dziurawe", co jest przewagą nad statycznymi indeksami.
+
+\subsection{Eksperyment C: Wpływ bufora RAM}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{wykres_C.png}
+    \caption{Wpływ wielkości pamięci RAM na liczbę odczytów}
+    \label{fig:ram}
+\end{figure}
+\textbf{Wnioski:} Zbyt mały bufor powoduje lawinowy wzrost odczytów. Optymalny bufor musi mieścić bieżącą ścieżkę drzewa (\textit{Working Set}).
+
+\subsection{Eksperyment D: Zajętość pamięci masowej}
+Zbadano wzrost rozmiaru pliku bazy danych (\texttt{data.bin}) w miarę dodawania rekordów.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{wykres_D_size.png}
+    \caption{Zajętość pliku na dysku w funkcji liczby rekordów}
+    \label{fig:size}
+\end{figure}
+
+\textbf{Wnioski:}
+Wykres (Rys. \ref{fig:size}) pokazuje monotoniczny przyrost rozmiaru pliku.
+\begin{itemize}
+    \item Plik rośnie skokowo o wielkość strony (PageSize) w momencie operacji \textit{Split} (alokacja nowego węzła).
+    \item W obecnej implementacji zwolnione strony (po operacji \textit{Merge}) nie są zwracane do systemu plików ani wpisywane na listę wolnych stron (\textit{Free List}), co oznacza, że rozmiar pliku fizycznego nigdy nie maleje, nawet po usunięciu rekordów. 
+\end{itemize}
+
+% =================================================================
+\section{Podsumowanie i Wnioski Końcowe}
+% =================================================================
+Zrealizowany projekt stanowi kompletną implementację systemu zarządzania danymi opartego na B+ Drzewie. Przeprowadzone badania wydajnościowe oraz analiza teoretyczna pozwalają na sformułowanie następujących wniosków końcowych:
+
+\begin{enumerate}
+    \item \textbf{Skalowalność i Wydajność:} Zastosowanie struktury B+ Drzewa zapewnia logarytmiczną złożoność operacji wyszukiwania i modyfikacji ($O(\log_d N)$). Eksperymenty potwierdziły, że nawet przy rosnącej liczbie rekordów, średni koszt operacji pozostaje niski i stabilny.
+    \item \textbf{Kluczowa Rola Buforowania:} Implementacja własnego \textit{Buffer Managera} udowodniła, że zarządzanie pamięcią RAM jest krytyczne dla systemów bazodanowych. Odpowiednio dobrany rozmiar bufora eliminuje wąskie gardło, jakim jest dostęp do dysku fizycznego.
+    \item \textbf{Samobalansowanie:} Mechanizmy \textit{Split} oraz \textit{Merge/Borrow} działają poprawnie, zapewniając automatyczne równoważenie drzewa bez konieczności przeprowadzania kosztownej, globalnej reorganizacji pliku.
+\end{enumerate}
+
+Projekt spełnił wszystkie założenia funkcjonalne, a uzyskane wyniki pomiarów są zgodne z teoretycznymi modelami wydajności systemów DBMS.
+\end{document}
