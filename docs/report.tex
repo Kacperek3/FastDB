@@ -1,0 +1,240 @@
+\documentclass[12pt, a4paper]{article}
+
+% --- PACKAGES ---
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[english]{babel} % Changed to English
+\usepackage{graphicx}
+\usepackage{geometry} 
+\usepackage{listings}  
+\usepackage{xcolor}  
+\usepackage{float}    
+\usepackage{hyperref}  
+\usepackage{caption}    
+\usepackage{subcaption} 
+\usepackage{amsmath}     
+\usepackage{booktabs}     
+\usepackage{fancyhdr}      
+\usepackage{setspace}        
+
+% --- PAGE CONFIGURATION ---
+\geometry{
+ a4paper,
+ total={170mm,257mm},
+ left=25mm,
+ top=25mm,
+ right=25mm,
+ bottom=25mm,
+}
+\onehalfspacing 
+
+% Headers and footers
+\pagestyle{fancy}
+\fancyhf{}
+\rhead{\textit{Database Structures - Project 2}}
+\lhead{B+ Tree}
+\cfoot{\thepage}
+
+% --- CODE LISTING CONFIGURATION ---
+\definecolor{codegreen}{rgb}{0,0.6,0}
+\definecolor{codegray}{rgb}{0.5,0.5,0.5}
+\definecolor{codepurple}{rgb}{0.58,0,0.82}
+\definecolor{backcolour}{rgb}{0.97,0.97,0.97}
+
+\lstdefinestyle{mystyle}{
+    backgroundcolor=\color{backcolour},   
+    commentstyle=\color{codegreen},
+    keywordstyle=\color{magenta},
+    numberstyle=\tiny\color{codegray},
+    stringstyle=\color{codepurple},
+    basicstyle=\ttfamily\footnotesize,
+    breakatwhitespace=false,         
+    breaklines=true,                 
+    captionpos=b,                    
+    keepspaces=true,                 
+    numbers=left,                    
+    numbersep=5pt,                  
+    showspaces=false,                
+    showstringspaces=false,
+    showtabs=false,                  
+    tabsize=2,
+    frame=single
+}
+\lstset{style=mystyle}
+
+\title{
+    \vspace{2cm}
+    \textbf{\huge Database Structures}\\[0.5cm]
+    \textbf{\Large Project No. 2: B+ Tree Implementation}\\[1cm]
+}
+\author{Kacper Sztuka 197918}
+\date{\today}
+
+\begin{document}
+
+\maketitle
+\thispagestyle{empty}
+\newpage
+
+\tableofcontents
+\newpage
+
+% =================================================================
+\section{Introduction and Project Goal}
+% =================================================================
+The objective of this project was to design and implement an index file organization based on the \textbf{B+ Tree} data structure. In modern database management systems operating in dynamic environments (frequent insertions and deletions of records), these structures provide efficient data access while minimizing the number of input/output (I/O) operations.
+
+The program implements a complete set of CRUD operations:
+\begin{itemize}
+    \item \textbf{Insertion (ADD):} Supports dynamic node splitting.
+    \item \textbf{Searching (SEARCH):} Utilizes the tree-based index for fast retrieval.
+    \item \textbf{Updating (UPDATE):} Modifies values directly in the leaf nodes.
+    \item \textbf{Deletion (DELETE):} Removes records from leaves with full structural reorganization (Merge/Borrow algorithms).
+    \item \textbf{Traversal (ALL):} Sequential scanning across the linked leaf nodes.
+\end{itemize}
+
+% =================================================================
+\section{Theoretical Foundations (B+ Tree)}
+% =================================================================
+The implemented structure is a B+ Tree. It is characterized by a strict separation of the index from the data—records are stored exclusively in the leaf nodes, while internal nodes serve purely for navigation.
+
+\subsection{Definition of Structural Parameters}
+A tree of order $d \ge 1$ is defined by the following theoretical conditions:
+\begin{itemize}
+    \item \textbf{Minimum fill factor:} Every node (except the root) must contain at least $d$ keys.
+    \item \textbf{Maximum capacity:} Every node can contain a maximum of $2d$ keys.
+    \item \textbf{Branching factor:} An internal node containing $m$ keys possesses $m+1$ children. Thus, the maximum number of children is $2d+1$.
+\end{itemize}
+
+% =================================================================
+\section{System Architecture}
+% =================================================================
+
+\subsection{File Organization (Disk Manager)}
+The system operates on a binary file using a block-based structure. The block (page) size is configurable. Following the principles of DBMS design, read and write operations are performed on entire pages at once, simulating actual physical disk access.
+
+\subsection{Dynamic Order Calculation ($d$)}
+In this implementation, the parameter $d$ (minimum number of keys) is not a hardcoded constant. Instead, it is dynamically derived from the physical page size using the following formula:
+\begin{equation}
+    \text{Capacity (MaxKeys)} = \left\lfloor \frac{\text{PageSize} - \text{HeaderSize}}{\text{RecordSize}} \right\rfloor
+\end{equation}
+The system guarantees that the condition $2d \le \text{MaxKeys}$ is met.
+
+\subsection{Buffer Management (Buffer Manager)}
+The \textit{Buffer Manager} is a critical component for system performance. A buffer pool was implemented to handle page swapping. To prevent \textit{thrashing}, it is a best practice for the buffer capacity to be at least $h+1$ pages (where $h$ is the height of the tree), which allows the active path from the root to the leaf to be kept in memory.
+
+% =================================================================
+\section{Algorithm Implementation}
+% =================================================================
+
+\subsection{Searching and Insertion}
+Searching is performed by traversing from the root to the appropriate leaf, selecting subtrees based on separating keys. Record insertion always occurs at the leaf level. In the event of page overflow ($m = 2d$), a \textbf{Split} operation is triggered, which promotes the median key to the parent node and may propagate upwards, potentially increasing the height of the tree.
+
+\subsection{Deletion with Reorganization}
+A comprehensive deletion algorithm was implemented, fully supporting the \textit{Underflow} phenomenon, which occurs when the number of keys in a node drops below $d$. The algorithm operates according to the following scheme:
+\begin{enumerate}
+    \item \textbf{Removal:} The record is deleted from the leaf.
+    \item \textbf{Verification:} If the element count drops to $m < d$, structural repair is initiated.
+    \item \textbf{Compensation (Borrow):} Adjacent sibling nodes (left or right) are inspected. If either has sufficient keys ($m > d$), a record is transferred (borrowed), and the separating key in the parent is updated.
+    \item \textbf{Merging (Merge):} If compensation is not possible (siblings only have the minimum number of keys), the node is merged with its sibling. This operation frees one disk page and removes the corresponding separating key from the parent.
+    \item \textbf{Propagation:} Removing a key from the parent can trigger an underflow at a higher level. This recursion can propagate up to the root, potentially decreasing the tree's height ($h \rightarrow h-1$).
+\end{enumerate}
+
+\subsection{Update (Update)}
+The \texttt{UPDATE} operation searches for a key and modifies its associated value. Every modification flags the page in the buffer as \textit{dirty}, forcing it to be written back to the disk when the frame is evicted.
+
+% =================================================================
+\section{Experimental Methodology}
+% =================================================================
+The performance of the system was verified using automated Python scripts. The testing methodology included:
+\begin{enumerate}
+    \item Generating random sets of commands (ADD, DELETE, UPDATE).
+    \item Running the database engine in an isolated environment.
+    \item Parsing the \texttt{[DISK OPS]} system logs and measuring the resulting file size.
+\end{enumerate}
+
+% =================================================================
+\section{Results and Analysis}
+% =================================================================
+
+\subsection{Experiment A: Impact of Page Size}
+The total number of I/O operations was analyzed when inserting 1,000 records across varying disk page sizes.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{wykres_A.png}
+    \caption{Dependence of I/O operations on the disk page size}
+    \label{fig:page_size}
+\end{figure}
+
+\textbf{Conclusions:} The results (Fig. \ref{fig:page_size}) exhibit a hyperbolic characteristic. A larger page size implies a higher order $d$, resulting in a wider and shallower tree (smaller $h$). This drastically reduces the necessary reads and writes during Split operations.
+
+\subsection{Experiment B and Average Operation Costs}
+The cost of insertion over time was examined, and the average cost of disk operations was calculated.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{wykres_B.png}
+    \caption{Cost of INSERT operations over time (Peak analysis)}
+    \label{fig:complexity}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\caption{Average number of disk operations per insertion (PageSize=512)}
+\label{tab:avg_ops}
+\vspace{0.2cm}
+\begin{tabular}{@{}lc@{}}
+\toprule
+\textbf{Operation Type} & \textbf{Average Value} \\ \midrule
+Reads & 0.2325 \\  
+Writes & 0.2705 \\ 
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Conclusions:}
+Most operations incur zero cost (handled entirely in RAM). The peaks on the graph (Fig. \ref{fig:complexity}) correspond strictly to the moments when page splits occur. The average (Table \ref{tab:avg_ops}) is fractional, confirming the high effectiveness of the buffer pool.
+
+\paragraph{Analysis of the Fill Factor ($\alpha$):}
+According to theoretical models, the expected fill factor ($\alpha$) for B-Trees under random insertions is approximately $69\%$ ($\ln 2$). The implemented \textit{Split} (halving the node) and \textit{Merge} (combining upon underflow) mechanisms ensure that, in a steady state, disk storage occupancy is optimal and pages are not sparsely populated, which is a major advantage over static indices.
+
+\subsection{Experiment C: Impact of RAM Buffer}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{wykres_C.png}
+    \caption{Impact of RAM buffer size on the number of read operations}
+    \label{fig:ram}
+\end{figure}
+\textbf{Conclusions:} A buffer that is too small causes an exponential surge in read operations (thrashing). An optimal buffer must be able to hold at least the active tree path (\textit{Working Set}).
+
+\subsection{Experiment D: Storage Occupancy}
+The growth of the database file (\texttt{data.bin}) was analyzed as records were progressively added.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{wykres_D_size.png}
+    \caption{Disk file size occupancy as a function of the number of records}
+    \label{fig:size}
+\end{figure}
+
+\textbf{Conclusions:}
+The graph (Fig. \ref{fig:size}) demonstrates monotonic file size growth.
+\begin{itemize}
+    \item The file size increases discretely by the size of one page (PageSize) at the exact moment of a \textit{Split} operation (allocation of a new node).
+    \item In the current implementation, freed pages (following a \textit{Merge} operation) are neither returned to the operating system's file system nor tracked via a \textit{Free List}. This means the physical file size never shrinks, even after extensive record deletions. 
+\end{itemize}
+
+% =================================================================
+\section{Summary and Final Conclusions}
+% =================================================================
+The completed project represents a fully functional data management system based on a B+ Tree. The performance tests and theoretical analysis conducted lead to the following final conclusions:
+
+\begin{enumerate}
+    \item \textbf{Scalability and Performance:} The use of the B+ Tree structure provides logarithmic time complexity for search and modification operations ($O(\log_d N)$). Experiments confirmed that even as the dataset grows significantly, the average cost per operation remains remarkably low and stable.
+    \item \textbf{Crucial Role of Buffering:} The implementation of a custom \textit{Buffer Manager} proved that RAM management is absolutely critical for database systems. An appropriately sized buffer effectively eliminates the physical disk access bottleneck.
+    \item \textbf{Self-Balancing:} The \textit{Split} and \textit{Merge/Borrow} algorithms function correctly, providing automatic tree balancing without the need to perform costly, global index reorganizations.
+\end{enumerate}
+
+The project met all functional requirements, and the benchmark results align perfectly with theoretical DBMS performance models.
+\end{document}
